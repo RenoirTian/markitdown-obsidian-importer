@@ -220,9 +220,13 @@ class PluginAssetTests(unittest.TestCase):
 
     def test_every_registered_locale_exists_and_is_valid(self):
         main = MAIN_PATH.read_text(encoding="utf-8")
+        language_match = re.search(r"const SUPPORTED_LANGUAGES = \[(.*?)\];", main, re.DOTALL)
+        self.assertIsNotNone(language_match)
+        if language_match is None:
+            return
         languages = re.findall(
             r'"([a-z]{2})"',
-            re.search(r"const SUPPORTED_LANGUAGES = \[(.*?)\];", main, re.DOTALL).group(1),
+            language_match.group(1),
         )
         self.assertEqual(len(languages), 20)
         self.assertEqual(len(set(languages)), 20)
@@ -242,7 +246,11 @@ class PluginAssetTests(unittest.TestCase):
 
     def test_embedded_bridge_matches_source_ignoring_line_endings(self):
         main = MAIN_PATH.read_text(encoding="utf-8")
-        encoded = re.search(r'"converter_bridge\.py": "([^"]+)"', main).group(1)
+        bridge_match = re.search(r'"converter_bridge\.py": "([^"]+)"', main)
+        self.assertIsNotNone(bridge_match)
+        if bridge_match is None:
+            return
+        encoded = bridge_match.group(1)
         embedded = base64.b64decode(encoded).decode("utf-8")
         source = BRIDGE_PATH.read_text(encoding="utf-8")
         normalize = lambda value: value.replace("\r\n", "\n").replace("\r", "\n")
