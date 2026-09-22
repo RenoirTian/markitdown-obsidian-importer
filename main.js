@@ -12,6 +12,7 @@ try {
 }
 
 const DEFAULT_SETTINGS = {
+  language: "en",
   pythonPath: "",
   defaultDest: "00_Inbox/Imports",
   recursiveFolders: true,
@@ -19,6 +20,11 @@ const DEFAULT_SETTINGS = {
   revealAfterImport: true,
   overwrite: false
 };
+
+const SUPPORTED_LANGUAGES = [
+  "ar", "bn", "de", "en", "es", "fr", "hi", "id", "ja", "ko",
+  "mr", "pa", "pt", "ru", "ta", "te", "tr", "ur", "vi", "zh"
+];
 
 const SUPPORTED_EXTENSIONS = new Set([
   ".pdf",
@@ -66,14 +72,15 @@ module.exports = class MarkItDownImporterPlugin extends Plugin {
   async onload() {
     await this.loadSettings();
     this.ensureBundledRuntimeFiles();
+    this.loadTranslations();
 
-    this.addRibbonIcon("upload", "MarkItDown 导入", () => {
+    this.addRibbonIcon("upload", this.t("modal.title"), () => {
       new MarkItDownImportModal(this).open();
     });
 
     this.addCommand({
       id: "open-markitdown-importer",
-      name: "打开 MarkItDown 导入器",
+      name: this.t("command.openImporter"),
       callback: () => new MarkItDownImportModal(this).open()
     });
 
@@ -134,6 +141,32 @@ module.exports = class MarkItDownImporterPlugin extends Plugin {
     }
   }
 
+  getLocalePath(language) {
+    return path.join(this.getPluginPath(), "locales", `${language}.json`);
+  }
+
+  loadLocale(language) {
+    try {
+      return JSON.parse(fs.readFileSync(this.getLocalePath(language), "utf8"));
+    } catch (error) {
+      return {};
+    }
+  }
+
+  loadTranslations() {
+    this.fallbackTranslations = this.loadLocale("en");
+    const language = SUPPORTED_LANGUAGES.includes(this.settings.language)
+      ? this.settings.language
+      : DEFAULT_SETTINGS.language;
+    this.settings.language = language;
+    this.translations = { ...this.fallbackTranslations, ...this.loadLocale(language) };
+  }
+
+  t(key, values = {}) {
+    const template = this.translations?.[key] || this.fallbackTranslations?.[key] || key;
+    return template.replace(/{{(\w+)}}/g, (match, name) => String(values[name] ?? match));
+  }
+
   async runImport(sources, dest, options = {}) {
     const normalizedSources = Array.from(new Set(sources.filter(Boolean)));
     if (!normalizedSources.length) {
@@ -161,7 +194,7 @@ module.exports = class MarkItDownImporterPlugin extends Plugin {
     event.stopPropagation();
 
     const dest = normalizeDest(this.settings.defaultDest);
-    new Notice(`MarkItDown 正在转换 ${sources.length} 个来源...`);
+    new Notice(this.t("notice.converting", { count: sources.length }));
 
     try {
       const results = await this.runImport(sources, dest, { recursive: this.settings.recursiveFolders });
@@ -174,11 +207,11 @@ module.exports = class MarkItDownImporterPlugin extends Plugin {
       }
 
       for (const failure of failures) {
-        new Notice(`转换失败：${failure.source || ""} ${failure.error || ""}`);
+        new Notice(this.t("notice.conversionFailed", { source: failure.source || "", error: failure.error || "" }));
       }
-      new Notice(`MarkItDown 完成 ${successes.length} 个转换`);
+      new Notice(this.t("notice.finished", { count: successes.length }));
     } catch (error) {
-      new Notice(`MarkItDown 导入失败：${error.message}`);
+      new Notice(this.t("notice.importFailed", { error: error.message }));
     }
   }
 
@@ -206,49 +239,49 @@ class MarkItDownImportModal extends Modal {
     contentEl.addClass("markitdown-importer-modal");
 
     const header = contentEl.createDiv({ cls: "markitdown-importer-header" });
-    header.createEl("h2", { text: "MarkItDown 导入" });
+    header.createEl("h2", { text: this.plugin.t("modal.title") });
     header.createEl("p", {
-      text: "选择写入目录，拖入文件/文件夹，或粘贴网页、YouTube 与 Bilibili 链接。"
+      text: this.plugin.t("modal.intro")
     });
     this.installDragHandle(header);
 
     const controls = contentEl.createDiv({ cls: "markitdown-importer-controls" });
     const folderWrap = controls.createDiv({ cls: "markitdown-importer-field" });
-    folderWrap.createEl("label", { text: "目录选项" });
+    folderWrap.createEl("label", { text: this.plugin.t("modal.folderOptions") });
     this.folderSelect = folderWrap.createEl("select");
 
     const destWrap = controls.createDiv({ cls: "markitdown-importer-field" });
-    destWrap.createEl("label", { text: "写入目录" });
+    destWrap.createEl("label", { text: this.plugin.t("modal.writeToFolder") });
     this.destInput = destWrap.createEl("input", {
       type: "text",
       value: this.selectedDest
     });
 
-    const refreshButton = controls.createEl("button", { text: "刷新目录" });
+    const refreshButton = controls.createEl("button", { text: this.plugin.t("modal.refreshFolders") });
     refreshButton.type = "button";
     refreshButton.addEventListener("click", () => this.refreshFolders());
 
     const urlRow = contentEl.createDiv({ cls: "markitdown-importer-url-row" });
     this.urlInput = urlRow.createEl("textarea", {
       attr: {
-        placeholder: "粘贴网页、YouTube 或 Bilibili 链接；多个链接可换行"
+        placeholder: this.plugin.t("modal.urlPlaceholder")
       }
     });
-    const convertUrlButton = urlRow.createEl("button", { text: "转换链接" });
+    const convertUrlButton = urlRow.createEl("button", { text: this.plugin.t("modal.convertLinks") });
     convertUrlButton.type = "button";
     convertUrlButton.addEventListener("click", () => this.importUrls());
 
     this.dropzone = contentEl.createDiv({ cls: "markitdown-importer-dropzone" });
-    this.dropzone.createDiv({ cls: "markitdown-importer-drop-title", text: "拖入文件或文件夹后自动转换" });
+    this.dropzone.createDiv({ cls: "markitdown-importer-drop-title", text: this.plugin.t("modal.dropTitle") });
     this.dropzone.createDiv({
       cls: "markitdown-importer-drop-copy",
-      text: "支持 PDF、Office、Excel、图片 OCR、音频转录、HTML、CSV/JSON/XML、ZIP、网页、YouTube 和 Bilibili 字幕"
+      text: this.plugin.t("modal.dropDescription")
     });
 
     const buttonRow = this.dropzone.createDiv({ cls: "markitdown-importer-button-row" });
-    const chooseButton = buttonRow.createEl("button", { text: "选择文件" });
+    const chooseButton = buttonRow.createEl("button", { text: this.plugin.t("modal.chooseFile") });
     chooseButton.type = "button";
-    const chooseFolderButton = buttonRow.createEl("button", { text: "选择文件夹" });
+    const chooseFolderButton = buttonRow.createEl("button", { text: this.plugin.t("modal.chooseFolder") });
     chooseFolderButton.type = "button";
 
     this.fileInput = this.dropzone.createEl("input", {
@@ -268,7 +301,7 @@ class MarkItDownImportModal extends Modal {
 
     this.statusEl = contentEl.createDiv({
       cls: "markitdown-importer-status",
-      text: "等待来源"
+      text: this.plugin.t("modal.waiting")
     });
     this.resultsEl = contentEl.createDiv({ cls: "markitdown-importer-results" });
 
@@ -400,13 +433,13 @@ class MarkItDownImportModal extends Modal {
     for (const folder of folders) {
       const option = document.createElement("option");
       option.value = folder;
-      option.textContent = folder === "." ? "Vault 根目录" : folder;
+      option.textContent = folder === "." ? this.plugin.t("modal.vaultRoot") : folder;
       this.folderSelect.appendChild(option);
     }
 
     const custom = document.createElement("option");
     custom.value = "__custom__";
-    custom.textContent = "自定义目录...";
+    custom.textContent = this.plugin.t("modal.customFolder");
     this.folderSelect.appendChild(custom);
     this.syncFolderSelect();
   }
@@ -420,8 +453,8 @@ class MarkItDownImportModal extends Modal {
   importFiles(files) {
     const sources = files.map(getPathForFile).filter(Boolean);
     if (!sources.length && files.length) {
-      this.addResult("失败", "文件读取", "Obsidian 没有提供这些文件的本地路径。请重新拖入文件，或使用桌面版 Obsidian。", true);
-      new Notice("没有读取到文件路径");
+      this.addResult(this.plugin.t("result.failed"), this.plugin.t("result.fileAccess"), this.plugin.t("result.fileAccessError"), true);
+      new Notice(this.plugin.t("notice.noFilePaths"));
       return;
     }
     this.importSources(sources);
@@ -442,22 +475,22 @@ class MarkItDownImportModal extends Modal {
 
     const dest = normalizeDest(this.destInput.value || this.plugin.settings.defaultDest);
     if (!isSafeVaultPath(dest)) {
-      new Notice("写入目录不能是绝对路径，也不能包含 ..");
+      new Notice(this.plugin.t("notice.invalidDestination"));
       return;
     }
 
     const unsupported = sources.filter((source) => !isSupportedSource(source));
     const supported = sources.filter(isSupportedSource);
     for (const source of unsupported) {
-      this.addResult("失败", source, "不支持的来源类型。", true);
+      this.addResult(this.plugin.t("result.failed"), source, this.plugin.t("result.unsupportedSource"), true);
     }
     if (!supported.length) {
-      this.setStatus("没有可转换的来源");
+      this.setStatus(this.plugin.t("result.noSupportedSources"));
       return;
     }
 
     this.isBusy = true;
-    this.setStatus(`正在转换 ${supported.length} 个来源...`);
+    this.setStatus(this.plugin.t("result.converting", { count: supported.length }));
 
     try {
       const results = await this.plugin.runImport(supported, dest, {
@@ -468,22 +501,22 @@ class MarkItDownImportModal extends Modal {
       const failures = results.filter((result) => !result.ok);
 
       for (const result of successes) {
-        this.addResult("完成", path.basename(result.output), result.output, false);
+        this.addResult(this.plugin.t("result.complete"), path.basename(result.output), result.output, false);
       }
       for (const result of failures) {
-        this.addResult("失败", result.source || "转换请求", result.error || "未知错误", true);
+        this.addResult(this.plugin.t("result.failed"), result.source || this.plugin.t("result.conversionRequest"), result.error || this.plugin.t("result.unknownError"), true);
       }
 
-      this.setStatus(`已完成 ${successes.length} / ${results.length} 个来源`);
-      new Notice(`MarkItDown 完成 ${successes.length} 个转换`);
+      this.setStatus(this.plugin.t("result.completed", { successes: successes.length, total: results.length }));
+      new Notice(this.plugin.t("notice.finished", { count: successes.length }));
 
       if (this.plugin.settings.revealAfterImport && successes[0]?.output) {
         await this.openImportedNote(successes[0].output);
       }
     } catch (error) {
-      this.addResult("失败", "转换请求", error.message, true);
-      this.setStatus("转换失败");
-      new Notice("MarkItDown 导入失败");
+      this.addResult(this.plugin.t("result.failed"), this.plugin.t("result.conversionRequest"), error.message, true);
+      this.setStatus(this.plugin.t("result.conversionFailed"));
+      new Notice(this.plugin.t("notice.importFailed", { error: error.message }));
     } finally {
       this.isBusy = false;
     }
@@ -526,13 +559,28 @@ class MarkItDownImporterSettingTab extends PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    containerEl.createEl("h2", { text: "MarkItDown Importer" });
+    containerEl.createEl("h2", { text: this.plugin.t("settings.title") });
+
+    new Setting(containerEl)
+      .setName(this.plugin.t("settings.language.name"))
+      .setDesc(this.plugin.t("settings.language.desc"))
+      .addDropdown((dropdown) => {
+        for (const language of SUPPORTED_LANGUAGES) {
+          dropdown.addOption(language, this.plugin.loadLocale(language).languageName || language);
+        }
+        dropdown.setValue(this.plugin.settings.language).onChange(async (value) => {
+          this.plugin.settings.language = value;
+          this.plugin.loadTranslations();
+          await this.plugin.saveSettings();
+          this.display();
+        });
+      });
 
     this.renderEnvironmentSection(containerEl);
 
     new Setting(containerEl)
-      .setName("Python 路径")
-      .setDesc("用于运行插件自带 converter_bridge.py 的 Python。留空时自动使用当前 vault 的 .venv。")
+      .setName(this.plugin.t("settings.pythonPath.name"))
+      .setDesc(this.plugin.t("settings.pythonPath.desc"))
       .addText((text) => {
         text
           .setPlaceholder(this.plugin.getDefaultPythonPath())
@@ -544,8 +592,8 @@ class MarkItDownImporterSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("默认写入目录")
-      .setDesc("相对于当前 Obsidian vault 的目录；不存在时会自动创建。")
+      .setName(this.plugin.t("settings.destination.name"))
+      .setDesc(this.plugin.t("settings.destination.desc"))
       .addText((text) => {
         text
           .setPlaceholder("00_Inbox/Imports")
@@ -557,8 +605,8 @@ class MarkItDownImporterSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("递归转换文件夹")
-      .setDesc("拖入或选择文件夹时，递归处理所有支持的文件。")
+      .setName(this.plugin.t("settings.recursive.name"))
+      .setDesc(this.plugin.t("settings.recursive.desc"))
       .addToggle((toggle) => {
         toggle.setValue(this.plugin.settings.recursiveFolders).onChange(async (value) => {
           this.plugin.settings.recursiveFolders = value;
@@ -567,8 +615,8 @@ class MarkItDownImporterSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("拖到编辑器时插入链接")
-      .setDesc("将文件、文件夹或 URL 拖到 Markdown 编辑器中时，转换后在当前位置插入 wiki 链接。")
+      .setName(this.plugin.t("settings.insertLinks.name"))
+      .setDesc(this.plugin.t("settings.insertLinks.desc"))
       .addToggle((toggle) => {
         toggle.setValue(this.plugin.settings.insertLinksOnEditorDrop).onChange(async (value) => {
           this.plugin.settings.insertLinksOnEditorDrop = value;
@@ -577,7 +625,7 @@ class MarkItDownImporterSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("导入后打开第一篇笔记")
+      .setName(this.plugin.t("settings.openFirst.name"))
       .addToggle((toggle) => {
         toggle.setValue(this.plugin.settings.revealAfterImport).onChange(async (value) => {
           this.plugin.settings.revealAfterImport = value;
@@ -586,8 +634,8 @@ class MarkItDownImporterSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("覆盖同名笔记")
-      .setDesc("关闭时，同名文件会自动生成 -2、-3 后缀。")
+      .setName(this.plugin.t("settings.overwrite.name"))
+      .setDesc(this.plugin.t("settings.overwrite.desc"))
       .addToggle((toggle) => {
         toggle.setValue(this.plugin.settings.overwrite).onChange(async (value) => {
           this.plugin.settings.overwrite = value;
@@ -597,52 +645,52 @@ class MarkItDownImporterSettingTab extends PluginSettingTab {
   }
 
   renderEnvironmentSection(containerEl) {
-    containerEl.createEl("h3", { text: "环境工具" });
+    containerEl.createEl("h3", { text: this.plugin.t("settings.environment.title") });
     containerEl.createEl("p", {
       cls: "markitdown-importer-setting-note",
-      text: "首次安装或复制给其他用户后，可以在这里检查并安装运行转换所需的本地环境。"
+      text: this.plugin.t("settings.environment.note")
     });
 
     this.envStatusEl = containerEl.createDiv({
       cls: "markitdown-importer-env-status",
-      text: "尚未检查环境"
+      text: this.plugin.t("settings.environment.notChecked")
     });
 
     new Setting(containerEl)
-      .setName("检查环境")
-      .setDesc("检查 Python、MarkItDown、桥接脚本、YouTube 字幕、OCR 和 ffmpeg。")
+      .setName(this.plugin.t("settings.check.name"))
+      .setDesc(this.plugin.t("settings.check.desc"))
       .addButton((button) => {
-        button.setButtonText("检查环境").onClick(async () => {
+        button.setButtonText(this.plugin.t("settings.check.button")).onClick(async () => {
           await this.checkEnvironment();
         });
       });
 
     new Setting(containerEl)
-      .setName("安装/更新 Python 环境")
-      .setDesc("在当前 vault 创建 .venv，并安装 markitdown[all]、YouTube 字幕及相关依赖。")
+      .setName(this.plugin.t("settings.install.name"))
+      .setDesc(this.plugin.t("settings.install.desc"))
       .addButton((button) => {
-        button.setButtonText("安装环境").setCta().onClick(async () => {
+        button.setButtonText(this.plugin.t("settings.install.button")).setCta().onClick(async () => {
           await this.installPythonEnvironment(button.buttonEl);
         });
       });
 
     new Setting(containerEl)
-      .setName("使用当前 vault 的 .venv")
-      .setDesc("将 Python 路径设置为当前 vault 下的跨平台 .venv Python。")
+      .setName(this.plugin.t("settings.useVenv.name"))
+      .setDesc(this.plugin.t("settings.useVenv.desc"))
       .addButton((button) => {
-        button.setButtonText("使用 .venv").onClick(async () => {
+        button.setButtonText(this.plugin.t("settings.useVenv.button")).onClick(async () => {
           this.plugin.settings.pythonPath = this.plugin.getDefaultPythonPath();
           await this.plugin.saveSettings();
-          new Notice("已设置为当前 vault 的 .venv Python");
+          new Notice(this.plugin.t("settings.useVenv.button"));
           this.display();
         });
       });
 
     new Setting(containerEl)
-      .setName("安装 ffmpeg（可选）")
-      .setDesc("音频转录常需要 ffmpeg。此按钮会安装到当前 vault 的 Python 环境中，不需要 Homebrew。")
+      .setName(this.plugin.t("settings.ffmpeg.name"))
+      .setDesc(this.plugin.t("settings.ffmpeg.desc"))
       .addButton((button) => {
-        button.setButtonText("安装 ffmpeg").onClick(async () => {
+        button.setButtonText(this.plugin.t("settings.ffmpeg.button")).onClick(async () => {
           await this.installFfmpeg(button.buttonEl);
         });
       });
@@ -667,47 +715,47 @@ class MarkItDownImporterSettingTab extends PluginSettingTab {
       `Python: ${pythonPath}`
     ];
 
-    lines.push(fs.existsSync(pythonPath) ? "Python 文件：已找到" : "Python 文件：未找到");
-    lines.push(fs.existsSync(this.plugin.getBridgeScript()) ? "桥接脚本：已找到" : "桥接脚本：未找到");
+    lines.push(fs.existsSync(pythonPath) ? "Python file: found" : "Python file: not found");
+    lines.push(fs.existsSync(this.plugin.getBridgeScript()) ? "Bridge script: found" : "Bridge script: not found");
     if (IS_MAC) {
-      lines.push(fs.existsSync(this.plugin.getOcrScript()) ? "macOS OCR 脚本：已找到" : "macOS OCR 脚本：未找到");
-      lines.push(fs.existsSync("/usr/bin/swift") ? "macOS OCR 运行时：已找到 Swift" : "macOS OCR 运行时：未找到 Swift");
+      lines.push(fs.existsSync(this.plugin.getOcrScript()) ? "macOS OCR script: found" : "macOS OCR script: not found");
+      lines.push(fs.existsSync("/usr/bin/swift") ? "macOS OCR runtime: Swift found" : "macOS OCR runtime: Swift not found");
     } else {
-      lines.push("OCR：当前平台使用可选 Tesseract；未安装时图片会退回 MarkItDown 默认处理。");
+      lines.push("OCR: this platform uses optional Tesseract; without it, images fall back to the default MarkItDown handling.");
     }
 
     if (fs.existsSync(pythonPath)) {
       try {
         await execFilePromise(pythonPath, ["-c", "from markitdown import MarkItDown; print('ok')"], { timeout: 30000 });
-        lines.push("MarkItDown：已安装");
+        lines.push("MarkItDown: installed");
       } catch (error) {
-          lines.push(`MarkItDown：未就绪（${error.message}）`);
+          lines.push(`MarkItDown: not ready (${error.message})`);
       }
       try {
         await execFilePromise(pythonPath, ["-c", "from youtube_transcript_api import YouTubeTranscriptApi; print('ok')"], { timeout: 30000 });
-        lines.push("YouTube 字幕：已安装 youtube-transcript-api");
+        lines.push("YouTube captions: youtube-transcript-api installed");
       } catch (error) {
-        lines.push("YouTube 字幕：未安装 youtube-transcript-api");
+        lines.push("YouTube captions: youtube-transcript-api not installed");
       }
       try {
         await execFilePromise(pythonPath, ["-c", "import yt_dlp; print('ok')"], { timeout: 30000 });
-        lines.push("YouTube 元数据：已安装 yt-dlp");
+        lines.push("YouTube metadata: yt-dlp installed");
       } catch (error) {
-        lines.push("YouTube 元数据：未安装 yt-dlp");
+        lines.push("YouTube metadata: yt-dlp not installed");
       }
       if (!IS_MAC) {
         try {
           await execFilePromise(pythonPath, ["-c", "import pytesseract; print('ok')"], { timeout: 30000 });
-          lines.push("pytesseract：已安装（仍需系统 Tesseract 可执行文件）");
+          lines.push("pytesseract: installed (system Tesseract binary still required)");
         } catch (error) {
-          lines.push("pytesseract：未安装（仅影响图片 OCR）");
+          lines.push("pytesseract: not installed (only affects image OCR)");
         }
       }
     }
 
     try {
       await execFilePromise("ffmpeg", ["-version"], { timeout: 10000 });
-      lines.push("ffmpeg：已安装");
+      lines.push("ffmpeg: installed");
     } catch (error) {
       if (fs.existsSync(pythonPath)) {
         try {
@@ -716,59 +764,65 @@ class MarkItDownImporterSettingTab extends PluginSettingTab {
             ["-c", "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"],
             { timeout: 30000 }
           );
-          lines.push(`ffmpeg：已安装在 Python 环境中（${result.stdout}）`);
+          lines.push(`ffmpeg: installed in the Python environment (${result.stdout})`);
         } catch (ffmpegError) {
-          lines.push("ffmpeg：未找到（仅影响部分音频格式）");
+          lines.push("ffmpeg: not found (only affects some audio formats)");
         }
       } else {
-        lines.push("ffmpeg：未找到（仅影响部分音频格式）");
+        lines.push("ffmpeg: not found (only affects some audio formats)");
       }
     }
 
     this.setEnvironmentStatus(lines);
-    new Notice("环境检查完成");
+    new Notice(this.plugin.t("environment.complete"));
   }
 
   async installPythonEnvironment(buttonEl) {
     const previousText = buttonEl.textContent;
     buttonEl.disabled = true;
-    buttonEl.textContent = "安装中...";
+    buttonEl.textContent = this.plugin.t("environment.installing");
 
     const vaultPath = this.plugin.getVaultPath();
     const venvDir = path.join(vaultPath, ".venv");
     const venvPython = this.plugin.getDefaultPythonPath();
 
-    this.setEnvironmentStatus(["正在创建 .venv...", `位置：${venvDir}`]);
+    this.setEnvironmentStatus([
+      this.plugin.t("environment.creatingVenv"),
+      this.plugin.t("environment.location", { location: venvDir })
+    ]);
     try {
       const installerPython = await this.findPythonForVenv();
       if (!installerPython) {
-        throw new Error("未找到 Python 3.10 或更新版本。请先安装 Python 3.10+，然后再次点击安装。Windows 用户可安装 Python.org 版本并勾选 Add python.exe to PATH。");
+        throw new Error(this.plugin.t("environment.pythonMissing"));
       }
       this.setEnvironmentStatus([
-        "正在创建 .venv...",
-        `使用 Python: ${installerPython.label}`,
-        `位置：${venvDir}`
+        this.plugin.t("environment.creatingVenv"),
+        this.plugin.t("environment.usingPython", { python: installerPython.label }),
+        this.plugin.t("environment.location", { location: venvDir })
       ]);
       await execFilePromise(installerPython.command, [...installerPython.args, "-m", "venv", venvDir], { timeout: 120000 });
-      this.setEnvironmentStatus(["正在升级 pip..."]);
+      this.setEnvironmentStatus([this.plugin.t("environment.upgradingPip")]);
       await execFilePromise(venvPython, ["-m", "pip", "install", "--upgrade", "pip"], { timeout: 180000 });
-      this.setEnvironmentStatus(["正在安装 MarkItDown 依赖...", "这一步可能需要几分钟。"]);
+      this.setEnvironmentStatus([
+        this.plugin.t("environment.installingDependencies"),
+        this.plugin.t("environment.mayTakeMinutes")
+      ]);
       await execFilePromise(venvPython, ["-m", "pip", "install", "markitdown[all]"], {
         timeout: 20 * 60 * 1000,
         maxBuffer: 1024 * 1024 * 20
       });
-      this.setEnvironmentStatus(["正在安装音频转换工具 imageio-ffmpeg..."]);
+      this.setEnvironmentStatus([this.plugin.t("environment.installingFfmpegTool")]);
       await execFilePromise(venvPython, ["-m", "pip", "install", "imageio-ffmpeg"], {
         timeout: 10 * 60 * 1000,
         maxBuffer: 1024 * 1024 * 20
       });
-      this.setEnvironmentStatus(["正在安装 YouTube 工具 youtube-transcript-api 和 yt-dlp..."]);
+      this.setEnvironmentStatus([this.plugin.t("environment.installingYoutube")]);
       await execFilePromise(venvPython, ["-m", "pip", "install", "youtube-transcript-api", "yt-dlp"], {
         timeout: 10 * 60 * 1000,
         maxBuffer: 1024 * 1024 * 20
       });
       if (!IS_MAC) {
-        this.setEnvironmentStatus(["正在安装可选图片 OCR Python 包 pytesseract..."]);
+        this.setEnvironmentStatus([this.plugin.t("environment.installingOcr")]);
         await execFilePromise(venvPython, ["-m", "pip", "install", "pytesseract"], {
           timeout: 10 * 60 * 1000,
           maxBuffer: 1024 * 1024 * 20
@@ -778,18 +832,18 @@ class MarkItDownImporterSettingTab extends PluginSettingTab {
       this.plugin.settings.pythonPath = venvPython;
       await this.plugin.saveSettings();
       this.setEnvironmentStatus([
-        "安装完成",
+        this.plugin.t("environment.installComplete"),
         `Python: ${venvPython}`,
-        "MarkItDown：已安装",
-        "YouTube 字幕：已安装 youtube-transcript-api / yt-dlp",
-        "ffmpeg：已安装在 Python 环境中",
-        IS_MAC ? "OCR：macOS Vision 可用时自动启用" : "OCR：已安装 pytesseract；如需 OCR 还需系统安装 Tesseract"
+        this.plugin.t("environment.markitdownInstalled"),
+        this.plugin.t("environment.youtubeInstalled"),
+        this.plugin.t("environment.ffmpegPythonInstalled"),
+        IS_MAC ? this.plugin.t("environment.macosOcr") : this.plugin.t("environment.tesseractOcr")
       ]);
-      new Notice("MarkItDown 环境安装完成");
+      new Notice(this.plugin.t("environment.installationComplete"));
       this.display();
     } catch (error) {
-      this.setEnvironmentStatus(["安装失败", error.message], true);
-      new Notice("环境安装失败，请查看设置页状态");
+      this.setEnvironmentStatus([this.plugin.t("environment.installationFailed"), error.message], true);
+      new Notice(this.plugin.t("environment.installationFailedNotice"));
     } finally {
       buttonEl.disabled = false;
       buttonEl.textContent = previousText;
@@ -848,14 +902,17 @@ class MarkItDownImporterSettingTab extends PluginSettingTab {
   async installFfmpeg(buttonEl) {
     const previousText = buttonEl.textContent;
     buttonEl.disabled = true;
-    buttonEl.textContent = "安装中...";
+    buttonEl.textContent = this.plugin.t("environment.installing");
 
     const pythonPath = this.plugin.getPythonPath();
     try {
       if (!fs.existsSync(pythonPath)) {
-        throw new Error("Python 环境不存在。请先点击“安装环境”，或设置正确的 Python 路径。");
+        throw new Error(this.plugin.t("environment.pythonNotFound"));
       }
-      this.setEnvironmentStatus(["正在安装 Python 内置 ffmpeg 工具...", "将安装 imageio-ffmpeg，不需要 Homebrew。"]);
+      this.setEnvironmentStatus([
+        this.plugin.t("environment.installingBundledFfmpeg"),
+        this.plugin.t("environment.noHomebrew")
+      ]);
       await execFilePromise(pythonPath, ["-m", "pip", "install", "--upgrade", "imageio-ffmpeg"], {
         timeout: 10 * 60 * 1000,
         maxBuffer: 1024 * 1024 * 20
@@ -865,11 +922,14 @@ class MarkItDownImporterSettingTab extends PluginSettingTab {
         ["-c", "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"],
         { timeout: 30000 }
       );
-      this.setEnvironmentStatus(["ffmpeg 安装完成", `位置：${result.stdout}`]);
-      new Notice("ffmpeg 安装完成");
+      this.setEnvironmentStatus([
+        this.plugin.t("environment.ffmpegComplete"),
+        this.plugin.t("environment.location", { location: result.stdout })
+      ]);
+      new Notice(this.plugin.t("environment.ffmpegComplete"));
     } catch (error) {
-      this.setEnvironmentStatus(["ffmpeg 安装失败", error.message], true);
-      new Notice("ffmpeg 安装失败");
+      this.setEnvironmentStatus([this.plugin.t("environment.ffmpegFailed"), error.message], true);
+      new Notice(this.plugin.t("environment.ffmpegFailed"));
     } finally {
       buttonEl.disabled = false;
       buttonEl.textContent = previousText;
@@ -901,11 +961,11 @@ function runBridge(plugin, sources, dest, options) {
     );
 
     if (!pythonPath || !fs.existsSync(pythonPath)) {
-      reject(new Error(`Python 不存在：${pythonPath}`));
+      reject(new Error(`Python does not exist: ${pythonPath}`));
       return;
     }
     if (!fs.existsSync(bridgeScript)) {
-      reject(new Error(`桥接脚本不存在：${bridgeScript}`));
+      reject(new Error(`Bridge script does not exist: ${bridgeScript}`));
       return;
     }
 
